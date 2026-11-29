@@ -22,7 +22,11 @@ from app.config import settings
 
 _pipelines: dict[str, object] = {}
 _failed: set[str] = set()
-_lock = threading.Lock()
+_loading: set[str] = set()
+# _state_lock guards the three collections above and is only ever held briefly;
+# each model has its own load lock that is held for the (slow) download/load.
+_state_lock = threading.Lock()
+_load_locks = {"plant": threading.Lock(), "animal": threading.Lock()}
 
 
 def _normalize_subject(subject: str | None) -> str:
@@ -37,15 +41,20 @@ def _model_id(subject: str) -> str:
     )
 
 
-def _get_pipeline(subject: str):
-    """Lazily build (and cache) the image-classification pipeline for a subject."""
+def load(subject: str):
+    """Blocking load (and cache) of the classifier for a subject.
+
+    The first call may download the model from Hugging Face (tens to hundreds of
+    MB), so request handlers never call this directly — see _get_pipeline().
+    """
+    subject = _normalize_subject(subject)
     if not settings.cv_local_enabled:
         return None
     if subject in _pipelines:
         return _pipelines[subject]
     if subject in _failed:
         return None
-    with _lock:
+    with _load_locks[subject]:
         if subject in _pipelines:
             return _pipelines[subject]
         try:
@@ -59,9 +68,59 @@ def _get_pipeline(subject: str):
             print(f"[AgriTech] Loaded open-source CV model for {subject}: {_model_id(subject)}")
             return pl
         except Exception as exc:  # torch/transformers missing or download failed
-            _failed.add(subject)
+            with _state_lock:
+                _failed.add(subject)
             print(f"[AgriTech] CV model for {subject} unavailable ({exc}); using fallback.")
             return None
+        finally:
+            with _state_lock:
+                _loading.discard(subject)
+
+
+def _claim(subject: str) -> bool:
+    """Mark a subject as loading; False if it is loaded, failed or already loading."""
+    with _state_lock:
+        if subject in _pipelines or subject in _failed or subject in _loading:
+            return False
+        _loading.add(subject)
+        return True
+
+
+def _load_in_background(subject: str) -> None:
+    if _claim(subject):
+        threading.Thread(target=load, args=(subject,), daemon=True,
+                         name=f"cv-load-{subject}").start()
+
+
+def warmup() -> None:
+    """Load both classifiers in one background thread (called at app startup)."""
+    if not settings.cv_local_enabled:
+        return
+
+    def _run():
+        if not deps_installed():
+            return
+        for subject in ("plant", "animal"):  # sequential: gentler on RAM/bandwidth
+            if _claim(subject):
+                load(subject)
+
+    threading.Thread(target=_run, daemon=True, name="cv-warmup").start()
+
+
+def _get_pipeline(subject: str):
+    """Non-blocking: return the loaded pipeline, or None while it is still loading.
+
+    A request never waits on a model download; it falls back to the vision-LLM
+    path and the model becomes available for later requests.
+    """
+    if not settings.cv_local_enabled:
+        return None
+    if subject in _pipelines:
+        return _pipelines[subject]
+    if subject in _failed:
+        return None
+    _load_in_background(subject)
+    return None
 
 
 def available(subject: str = "plant") -> bool:
@@ -88,6 +147,7 @@ def status() -> dict:
         "plant_model": settings.plant_disease_model,
         "animal_model": settings.animal_disease_model,
         "loaded": sorted(_pipelines.keys()),
+        "loading": sorted(_loading),
     }
 
 

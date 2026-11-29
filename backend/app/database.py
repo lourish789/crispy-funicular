@@ -6,11 +6,17 @@ from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import settings
 
-connect_args = (
-    {"check_same_thread": False} if settings.database_url.startswith("sqlite") else {}
-)
+_url = settings.sqlalchemy_url
+_is_sqlite = _url.startswith("sqlite")
+connect_args = {"check_same_thread": False} if _is_sqlite else {}
 
-engine = create_engine(settings.database_url, connect_args=connect_args, future=True)
+engine = create_engine(
+    _url,
+    connect_args=connect_args,
+    future=True,
+    # Managed Postgres (e.g. Render) drops idle connections; ping before use.
+    pool_pre_ping=not _is_sqlite,
+)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
 
 
@@ -40,12 +46,15 @@ def _run_lightweight_migrations() -> None:
     create_all() never adds columns to pre-existing tables, so newly introduced
     columns are patched in here to avoid breaking older local databases.
     """
-    if not settings.database_url.startswith("sqlite"):
+    if not _is_sqlite:
         return
     from sqlalchemy import text
 
     additions = {
-        "diagnoses": [("subject", "VARCHAR(20) DEFAULT 'plant'")],
+        "diagnoses": [
+            ("subject", "VARCHAR(20) DEFAULT 'plant'"),
+            ("thumbnail", "TEXT"),
+        ],
         "users": [
             ("role", "VARCHAR(20) DEFAULT 'farmer'"),
             ("firebase_uid", "VARCHAR(128)"),

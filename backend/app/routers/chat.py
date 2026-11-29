@@ -5,12 +5,13 @@ import json
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies import get_current_user
 from app.models import ChatMessage, User
-from app.schemas import ChatMessageOut, ChatRequest
+from app.schemas import ChatMessageOut, ChatRequest, ChatSessionOut
 from app.security import decode_token
 from app.services import chat_service
 
@@ -39,6 +40,8 @@ def chat_stream_post(
     db: Session = Depends(get_db),
 ):
     """Streaming chat for fetch()-based clients that can send an auth header."""
+    if not payload.message.strip():
+        raise HTTPException(status_code=422, detail="Message cannot be empty")
     return StreamingResponse(
         _stream(db, current, payload.session_id, payload.message),
         media_type="text/event-stream",
@@ -80,3 +83,58 @@ def history(
         .limit(200)
         .all()
     )
+
+
+@router.get("/sessions", response_model=list[ChatSessionOut])
+def sessions(
+    current: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """List the user's conversations, most recent first, titled by their first question."""
+    rows = (
+        db.query(
+            ChatMessage.session_id,
+            func.count(ChatMessage.id),
+            func.max(ChatMessage.created_at),
+            func.min(ChatMessage.id),
+        )
+        .filter(ChatMessage.user_id == current.id)
+        .group_by(ChatMessage.session_id)
+        .order_by(func.max(ChatMessage.created_at).desc())
+        .limit(50)
+        .all()
+    )
+    out = []
+    for session_id, count, updated, _first_id in rows:
+        first = (
+            db.query(ChatMessage.content)
+            .filter(
+                ChatMessage.user_id == current.id,
+                ChatMessage.session_id == session_id,
+                ChatMessage.role == "user",
+            )
+            .order_by(ChatMessage.id.asc())
+            .first()
+        )
+        title = " ".join((first[0] if first else "New conversation").split())
+        out.append(
+            ChatSessionOut(
+                session_id=session_id,
+                title=title[:80] + ("…" if len(title) > 80 else ""),
+                message_count=count,
+                updated_at=updated,
+            )
+        )
+    return out
+
+
+@router.delete("/sessions/{session_id}", status_code=204)
+def delete_session(
+    session_id: str,
+    current: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    db.query(ChatMessage).filter(
+        ChatMessage.user_id == current.id, ChatMessage.session_id == session_id
+    ).delete(synchronize_session=False)
+    db.commit()

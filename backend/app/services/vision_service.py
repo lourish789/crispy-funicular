@@ -19,6 +19,7 @@ from dataclasses import dataclass
 import numpy as np
 from PIL import Image
 
+from app.config import settings
 from app.services import cv_model_service, llm_service
 
 DIAGNOSIS_PROMPT = (
@@ -26,8 +27,92 @@ DIAGNOSIS_PROMPT = (
     "the most likely disease or disorder. Respond ONLY with a JSON object with keys: "
     '"disease_name" (string), "cause" (string), "immediate_solution" (string), '
     '"prevention_strategies" (array of short strings), "confidence" (0-1 float). '
-    "If the plant looks healthy, say so in disease_name."
+    "If the plant looks healthy, say so in disease_name. If the image does not show a "
+    "plant, set disease_name to \"Not a plant image\" and confidence to 0."
 )
+
+ANIMAL_DIAGNOSIS_PROMPT = (
+    "You are an experienced livestock veterinarian. Analyse the animal image(s) and "
+    "identify the most likely disease, injury or health condition. Respond ONLY with a "
+    'JSON object with keys: "disease_name" (string), "cause" (string), '
+    '"immediate_solution" (string), "prevention_strategies" (array of short strings), '
+    '"confidence" (0-1 float). If the animal looks healthy, say so in disease_name. '
+    "If the image does not show an animal, set disease_name to \"Not an animal image\" "
+    "and confidence to 0. Always recommend a veterinarian for serious conditions."
+)
+
+
+# Common conditions per crop/animal. Listing candidates grounds the vision model
+# (tested: it fixed a rust -> "stalk rot" misread and a wrong blight pathogen).
+_CANDIDATES: dict[tuple[str, ...], str] = {
+    ("maize", "corn"): "Common rust (Puccinia sorghi), Northern leaf blight, Gray leaf spot "
+    "(Cercospora), Maize streak virus, Fall armyworm damage, Nitrogen deficiency, Healthy",
+    ("tomato",): "Early blight (Alternaria), Late blight (Phytophthora), Septoria leaf spot, "
+    "Bacterial spot, Leaf mold, Target spot, Tomato yellow leaf curl virus, Tomato mosaic "
+    "virus, Spider mite damage, Blossom end rot, Healthy",
+    ("cassava",): "Cassava mosaic disease, Cassava brown streak disease, Cassava bacterial "
+    "blight, Cassava green mite damage, Healthy",
+    ("pepper", "chili", "chilli"): "Bacterial spot, Anthracnose, Pepper mosaic virus, "
+    "Phytophthora blight, Cercospora leaf spot, Healthy",
+    ("potato",): "Early blight, Late blight, Bacterial wilt, Potato virus Y, Healthy",
+    ("rice",): "Rice blast, Bacterial leaf blight, Brown spot, Rice yellow mottle virus, Healthy",
+    ("bean", "cowpea"): "Angular leaf spot, Bean rust, Anthracnose, Cowpea mosaic virus, "
+    "Aphid damage, Healthy",
+    ("yam",): "Yam anthracnose, Yam mosaic virus, Leaf spot, Healthy",
+    ("plantain", "banana"): "Black sigatoka, Banana bunchy top virus, Fusarium wilt, Healthy",
+    ("cocoa", "cacao"): "Black pod (Phytophthora), Cocoa swollen shoot virus, Mirid damage, Healthy",
+    ("onion",): "Purple blotch, Downy mildew, Thrips damage, Healthy",
+    ("groundnut", "peanut"): "Early leaf spot, Late leaf spot, Groundnut rosette virus, Rust, Healthy",
+    ("cattle", "cow", "bull"): "Lumpy skin disease, Dermatophilosis, Ringworm, Foot-and-mouth "
+    "disease, Tick infestation, Mange, Healthy",
+    ("goat", "sheep"): "Peste des petits ruminants (PPR), Orf, Mange, Foot rot, Ringworm, Healthy",
+    ("poultry", "chicken", "fowl", "bird"): "Newcastle disease, Fowl pox, Coccidiosis, "
+    "Infectious coryza, Marek's disease, Healthy",
+    ("pig", "swine"): "African swine fever, Mange, Erysipelas, Skin lesions, Healthy",
+}
+
+
+# The local classifiers are closed-set: they force *every* image into one of
+# their training classes. Only trust them for subjects they were trained on.
+#   plant  -> PlantVillage (38 classes over these 14 crops)
+#   animal -> cattle skin disease only
+_PLANTVILLAGE_CROPS: dict[str, tuple[str, ...]] = {
+    "apple": ("apple",), "blueberry": ("blueberry",), "cherry": ("cherry",),
+    "corn": ("corn", "maize"), "grape": ("grape",), "orange": ("orange", "citrus"),
+    "peach": ("peach",), "pepper": ("pepper", "bell pepper"), "potato": ("potato",),
+    "raspberry": ("raspberry",), "soybean": ("soybean", "soya"), "squash": ("squash", "pumpkin"),
+    "strawberry": ("strawberry",), "tomato": ("tomato",),
+}
+_CATTLE_WORDS = ("cattle", "cow", "bull", "calf", "heifer", "ox", "steer")
+
+
+def _local_model_covers(subject: str, hint: str | None) -> bool:
+    low = (hint or "").lower().strip()
+    if not low:
+        return True  # no hint: the local model is still the best first guess
+    if subject == "animal":
+        return any(w in low for w in _CATTLE_WORDS)
+    return any(any(a in low for a in aliases) for aliases in _PLANTVILLAGE_CROPS.values())
+
+
+def _label_matches_hint(label: str, subject: str, hint: str | None) -> bool:
+    """Reject e.g. a 'Tomato ...' label when the farmer said the crop is maize."""
+    low = (hint or "").lower().strip()
+    if not low or subject == "animal":
+        return True
+    label_l = label.lower()
+    for aliases in _PLANTVILLAGE_CROPS.values():
+        if any(a in low for a in aliases):
+            return any(a in label_l for a in aliases)
+    return True
+
+
+def _candidates_for(hint: str | None) -> str | None:
+    low = (hint or "").lower()
+    for keys, conditions in _CANDIDATES.items():
+        if any(k in low for k in keys):
+            return conditions
+    return None
 
 
 @dataclass
@@ -42,7 +127,8 @@ class VisualEvidence:
 
 def _image_to_data_url(img: Image.Image) -> str:
     img = img.convert("RGB")
-    img.thumbnail((768, 768))
+    # 512px keeps lesion detail while roughly halving vision tokens vs 768px.
+    img.thumbnail((512, 512))
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=85)
     b64 = base64.b64encode(buf.getvalue()).decode()
@@ -131,50 +217,101 @@ def diagnose(
     """
     if media_type == "video":
         images = extract_frames_from_video(data)
-        if not images:  # decoding failed — degrade gracefully
-            return _healthy_or_unknown(None)
     else:
         try:
-            images = [Image.open(io.BytesIO(data))]
+            img = Image.open(io.BytesIO(data))
+            img.load()
+            images = [img.convert("RGB")]
         except Exception:
-            return _healthy_or_unknown(None)
+            images = []
+    if not images:  # decoding failed — degrade gracefully
+        return _healthy_or_unknown(None)
 
+    result = _diagnose_images(images, crop_hint, subject)
+    result["thumbnail"] = make_thumbnail(images[0])
+    return result
+
+
+def make_thumbnail(img: Image.Image, size: int = 320) -> str | None:
+    """Small JPEG data URL for history cards (~5-15 KB)."""
+    try:
+        thumb = img.convert("RGB")
+        thumb.thumbnail((size, size))
+        buf = io.BytesIO()
+        thumb.save(buf, format="JPEG", quality=72, optimize=True)
+        return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+    except Exception:
+        return None
+
+
+def _diagnose_images(
+    images: list[Image.Image], crop_hint: str | None, subject: str
+) -> dict:
     evidence = _analyze_colors(images)
 
     # ---- 1. Open-source local computer-vision classifier ----
-    cv = cv_model_service.classify(images, subject)
-    if cv:
-        return _build_from_cv(cv, subject, crop_hint, evidence)
+    if _local_model_covers(subject, crop_hint):
+        cv = cv_model_service.classify(images, subject)
+        if cv and _label_matches_hint(cv["label"], subject, crop_hint):
+            return _build_from_cv(cv, subject, crop_hint, evidence)
+        if cv and not settings.groq_enabled:
+            return _build_from_cv(cv, subject, crop_hint, evidence)  # best available
 
     # ---- 2/3. Groq vision, then text reasoning ----
     data_urls = [_image_to_data_url(img) for img in images]
 
-    prompt = DIAGNOSIS_PROMPT
+    base_prompt = ANIMAL_DIAGNOSIS_PROMPT if subject == "animal" else DIAGNOSIS_PROMPT
+    prompt = base_prompt
     if crop_hint:
-        prompt += f" The farmer says the crop is: {crop_hint}."
-    prompt += (
-        f" Visual analysis of the sample: green={evidence.green_ratio}, "
-        f"brown/necrotic={evidence.brown_ratio}, yellowing={evidence.yellow_ratio}, "
-        f"dark_lesions={evidence.dark_spot_ratio}, brightness={evidence.brightness}, "
-        f"frames_analyzed={evidence.frames_analyzed}."
-    )
+        what = "animal" if subject == "animal" else "crop"
+        prompt += f" The farmer says the {what} is: {crop_hint}."
+        conditions = _candidates_for(crop_hint)
+        if conditions:
+            prompt += (
+                f" Common conditions to consider (not exhaustive): {conditions}. Look closely "
+                "at lesion shape, colour, pustules, halos and distribution before deciding."
+            )
+    if evidence.frames_analyzed > 1:
+        prompt += f" The images are {evidence.frames_analyzed} frames from one video."
 
+    # Note: colour metrics are deliberately NOT sent with the image — in testing
+    # they biased the model (e.g. high "brown" ratio pushed rust towards "rot").
     result = llm_service.vision_completion(data_urls, prompt)
+    detector = "groq-vision"
     if not result:
-        # Vision model unavailable: try a text reasoning pass over the evidence
+        # Vision model unavailable: try a text reasoning pass over colour metrics
+        metrics = (
+            f" Visual analysis of the sample: green={evidence.green_ratio}, "
+            f"brown/necrotic={evidence.brown_ratio}, yellowing={evidence.yellow_ratio}, "
+            f"dark_lesions={evidence.dark_spot_ratio}, brightness={evidence.brightness}, "
+            f"frames_analyzed={evidence.frames_analyzed}."
+        )
+        what = "animal" if subject == "animal" else "plant"
+        text_prompt = (
+            f"You are an expert {'veterinarian' if subject == 'animal' else 'plant pathologist'}. "
+            f"A farmer uploaded a photo of a {what}{f' ({crop_hint})' if crop_hint else ''} but "
+            "the image itself could not be analysed; only colour statistics are available. "
+            "Give your best tentative diagnosis. Respond ONLY with a JSON object with keys: "
+            '"disease_name", "cause", "immediate_solution", "prevention_strategies" (array), '
+            '"confidence" (0-1, keep it low).' + metrics
+        )
         result = llm_service.json_completion(
             [
-                {"role": "system", "content": DIAGNOSIS_PROMPT},
-                {
-                    "role": "user",
-                    "content": prompt + " No image is available; reason from the metrics.",
-                },
+                {"role": "system", "content": "You return only valid JSON."},
+                {"role": "user", "content": text_prompt},
             ]
         )
+        detector = "text-reasoning"
+        if result:
+            # Colour statistics alone are weak evidence — never report high confidence.
+            try:
+                result["confidence"] = min(float(result.get("confidence", 0.3)), 0.45)
+            except (TypeError, ValueError):
+                result["confidence"] = 0.3
     if not result:
         return _heuristic_diagnosis(evidence)
 
-    return _normalize(result, evidence)
+    return _normalize(result, evidence, detector=detector)
 
 
 def _normalize(

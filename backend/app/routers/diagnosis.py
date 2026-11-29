@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.dependencies import get_current_user
 from app.models import Diagnosis, User
-from app.schemas import DiagnosisOut, DiagnosisResult
+from app.schemas import DiagnosisOut
 from app.services import vision_service
 
 router = APIRouter(prefix="/api/diagnosis", tags=["diagnosis"])
@@ -17,7 +17,7 @@ router = APIRouter(prefix="/api/diagnosis", tags=["diagnosis"])
 MAX_BYTES = 25 * 1024 * 1024  # 25 MB
 
 
-@router.post("", response_model=DiagnosisResult)
+@router.post("", response_model=DiagnosisOut)
 async def create_diagnosis(
     file: UploadFile = File(...),
     crop_hint: str | None = Form(None),
@@ -47,11 +47,33 @@ async def create_diagnosis(
         cause=result["cause"],
         immediate_solution=result["immediate_solution"],
         prevention_strategies=json.dumps(result["prevention_strategies"]),
-        raw=result.get("evidence", {}),
+        raw={**(result.get("evidence") or {}), "detector": result.get("detector"),
+             "model": result.get("model")},
+        thumbnail=result.get("thumbnail"),
     )
     db.add(record)
     db.commit()
-    return DiagnosisResult(**result)
+    db.refresh(record)
+    return _to_out(record, result)
+
+
+def _to_out(r: Diagnosis, live: dict | None = None) -> DiagnosisOut:
+    raw = r.raw or {}
+    return DiagnosisOut(
+        id=r.id,
+        media_type=r.media_type,
+        subject=r.subject or "plant",
+        crop_hint=r.crop_hint,
+        disease_name=r.disease_name,
+        cause=r.cause,
+        immediate_solution=r.immediate_solution,
+        prevention_strategies=r.prevention_list(),
+        confidence=r.confidence,
+        detector=(live or {}).get("detector") or raw.get("detector"),
+        model=(live or {}).get("model") or raw.get("model") or raw.get("cv_model"),
+        thumbnail=r.thumbnail,
+        created_at=r.created_at,
+    )
 
 
 @router.get("/history", response_model=list[DiagnosisOut])
@@ -65,18 +87,37 @@ def history(
         .limit(50)
         .all()
     )
-    return [
-        DiagnosisOut(
-            id=r.id,
-            media_type=r.media_type,
-            subject=r.subject or "plant",
-            crop_hint=r.crop_hint,
-            disease_name=r.disease_name,
-            cause=r.cause,
-            immediate_solution=r.immediate_solution,
-            prevention_strategies=r.prevention_list(),
-            confidence=r.confidence,
-            created_at=r.created_at,
-        )
-        for r in records
-    ]
+    return [_to_out(r) for r in records]
+
+
+@router.get("/{diagnosis_id}", response_model=DiagnosisOut)
+def get_diagnosis(
+    diagnosis_id: int,
+    current: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    r = (
+        db.query(Diagnosis)
+        .filter(Diagnosis.id == diagnosis_id, Diagnosis.user_id == current.id)
+        .first()
+    )
+    if not r:
+        raise HTTPException(status_code=404, detail="Diagnosis not found")
+    return _to_out(r)
+
+
+@router.delete("/{diagnosis_id}", status_code=204)
+def delete_diagnosis(
+    diagnosis_id: int,
+    current: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    r = (
+        db.query(Diagnosis)
+        .filter(Diagnosis.id == diagnosis_id, Diagnosis.user_id == current.id)
+        .first()
+    )
+    if not r:
+        raise HTTPException(status_code=404, detail="Diagnosis not found")
+    db.delete(r)
+    db.commit()

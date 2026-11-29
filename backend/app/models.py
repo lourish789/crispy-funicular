@@ -12,7 +12,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
-    func,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -105,6 +105,8 @@ class Diagnosis(Base):
     immediate_solution: Mapped[str] = mapped_column(Text)
     prevention_strategies: Mapped[str] = mapped_column(Text)  # JSON array as text
     raw: Mapped[dict] = mapped_column(JSON, default=dict)
+    # Small JPEG data-URL preview of the uploaded sample (~5-10 KB)
+    thumbnail: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=_utcnow)
 
     user: Mapped[User] = relationship(back_populates="diagnoses")
@@ -136,6 +138,14 @@ class Listing(Base):
 
     seller: Mapped[User] = relationship(back_populates="listings")
 
+    @property
+    def seller_name(self) -> str | None:
+        return self.seller.full_name if self.seller else None
+
+    @property
+    def seller_role(self) -> str | None:
+        return self.seller.role if self.seller else None
+
 
 class Post(Base):
     __tablename__ = "posts"
@@ -152,8 +162,25 @@ class Post(Base):
 
     author: Mapped[User] = relationship(back_populates="posts")
     comments: Mapped[list[Comment]] = relationship(
+        back_populates="post", cascade="all, delete-orphan", order_by="Comment.created_at"
+    )
+    like_rows: Mapped[list[PostLike]] = relationship(
         back_populates="post", cascade="all, delete-orphan"
     )
+
+
+class PostLike(Base):
+    """One like per user per post (toggle)."""
+
+    __tablename__ = "post_likes"
+    __table_args__ = (UniqueConstraint("post_id", "user_id", name="uq_post_like"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    post_id: Mapped[int] = mapped_column(ForeignKey("posts.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=_utcnow)
+
+    post: Mapped[Post] = relationship(back_populates="like_rows")
 
 
 class Comment(Base):

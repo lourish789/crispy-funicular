@@ -80,6 +80,7 @@ class DiagnosisOut(DiagnosisResult):
     media_type: str
     subject: str = "plant"
     crop_hint: str | None = None
+    thumbnail: str | None = None
     created_at: dt.datetime
 
 
@@ -129,8 +130,14 @@ class ListingOut(ListingCreate):
     model_config = ConfigDict(from_attributes=True)
     id: int
     seller_id: int
+    seller_name: str | None = None
+    seller_role: str | None = None
     status: str
     created_at: dt.datetime
+
+
+class ListingStatusUpdate(BaseModel):
+    status: str  # active | sold | closed
 
 
 # ---------- Community ----------
@@ -165,12 +172,20 @@ class PostOut(BaseModel):
     author_role: str = "farmer"
     created_at: dt.datetime
     comments: list[CommentOut] = []
+    liked_by_me: bool = False
 
 
 # ---------- Chat ----------
 class ChatRequest(BaseModel):
     message: str
     session_id: str = "default"
+
+
+class ChatSessionOut(BaseModel):
+    session_id: str
+    title: str
+    message_count: int
+    updated_at: dt.datetime
 
 
 class ChatMessageOut(BaseModel):

@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.dependencies import get_current_user
 from app.models import ROLE_BUYER, ROLE_FARMER, Listing, User
-from app.schemas import ListingCreate, ListingOut
+from app.schemas import ListingCreate, ListingOut, ListingStatusUpdate
 
 router = APIRouter(prefix="/api/marketplace", tags=["marketplace"])
 
@@ -48,7 +48,11 @@ def role_feed(
     wanted = ROLE_FEED_TYPE.get(current.role, "sell")
     return (
         db.query(Listing)
-        .filter(Listing.status == "active", Listing.listing_type == wanted)
+        .filter(
+            Listing.status == "active",
+            Listing.listing_type == wanted,
+            Listing.seller_id != current.id,
+        )
         .order_by(Listing.created_at.desc())
         .limit(limit)
         .all()
@@ -61,6 +65,10 @@ def create_listing(
     current: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if not payload.title.strip():
+        raise HTTPException(status_code=422, detail="Title is required")
+    if payload.price < 0 or payload.quantity <= 0:
+        raise HTTPException(status_code=422, detail="Price must be >= 0 and quantity > 0")
     data = payload.model_dump()
     # The listing_type is derived from the user's role so producers publish
     # "sell" offers and consumers publish "buy" requests — keeping the two
@@ -93,6 +101,27 @@ def my_listings(
         .order_by(Listing.created_at.desc())
         .all()
     )
+
+
+@router.patch("/listings/{listing_id}", response_model=ListingOut)
+def update_listing_status(
+    listing_id: int,
+    payload: ListingStatusUpdate,
+    current: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Mark a listing sold/closed (or re-open it). Owner only."""
+    if payload.status not in {"active", "sold", "closed"}:
+        raise HTTPException(status_code=422, detail="status must be active, sold or closed")
+    listing = db.query(Listing).filter(Listing.id == listing_id).first()
+    if not listing:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    if listing.seller_id != current.id:
+        raise HTTPException(status_code=403, detail="Not your listing")
+    listing.status = payload.status
+    db.commit()
+    db.refresh(listing)
+    return listing
 
 
 @router.delete("/listings/{listing_id}", status_code=204)

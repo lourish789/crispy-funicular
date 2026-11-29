@@ -32,6 +32,19 @@ def get_current_user(
     return user
 
 
+def get_optional_user(
+    token: str | None = Depends(oauth2_scheme),
+    db: Session = Depends(get_db),
+) -> User | None:
+    """Resolve the user when a valid token is present; anonymous otherwise."""
+    if not token:
+        return None
+    email = decode_token(token)
+    if not email:
+        return None
+    return db.query(User).filter(User.email == email).first()
+
+
 def require_roles(*roles: str):
     """Dependency factory: allow only users whose role is in `roles`."""
 

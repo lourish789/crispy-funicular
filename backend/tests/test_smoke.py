@@ -8,6 +8,13 @@ import os
 import tempfile
 
 os.environ.setdefault("DATABASE_URL", f"sqlite:///{tempfile.gettempdir()}/agritech_test.db")
+# Keep the suite deterministic and offline even when backend/.env holds real keys:
+# real environment variables take precedence over the .env file.
+os.environ["GROQ_API_KEY"] = ""
+os.environ["GEMINI_API_KEY"] = ""
+os.environ["NEWS_API_KEY"] = ""
+os.environ["NEWS_RSS_ENABLED"] = "false"
+os.environ["WEATHER_ENABLED"] = "false"
 
 import numpy as np
 from fastapi.testclient import TestClient
@@ -92,9 +99,24 @@ def test_diagnosis_image():
     body = r.json()
     assert "disease_name" in body
     assert isinstance(body["prevention_strategies"], list)
+    assert body["id"] and body["thumbnail"].startswith("data:image/jpeg;base64,")
     # history
     h = client.get("/api/diagnosis/history", headers=headers)
     assert h.status_code == 200 and len(h.json()) >= 1
+    one = client.get(f"/api/diagnosis/{body['id']}", headers=headers)
+    assert one.status_code == 200 and one.json()["disease_name"] == body["disease_name"]
+    other, _ = _auth_headers("other@example.com")
+    assert client.get(f"/api/diagnosis/{body['id']}", headers=other).status_code == 404
+
+
+def test_diagnosis_rejects_empty_and_bad_files():
+    headers, _ = _auth_headers()
+    empty = client.post("/api/diagnosis", headers=headers,
+                        files={"file": ("x.jpg", io.BytesIO(b""), "image/jpeg")})
+    assert empty.status_code == 400
+    junk = client.post("/api/diagnosis", headers=headers,
+                       files={"file": ("x.jpg", io.BytesIO(b"not an image"), "image/jpeg")})
+    assert junk.status_code == 200 and junk.json()["disease_name"] == "Inconclusive"
 
 
 def test_open_source_cv_model():
@@ -105,6 +127,9 @@ def test_open_source_cv_model():
 
     if not cv_model_service.deps_installed():
         pytest.skip("CV deps (torch/transformers) not installed")
+    # Request handlers never block on model loading; load it up-front here.
+    if cv_model_service.load("plant") is None:
+        pytest.skip("plant CV model could not be loaded (offline?)")
 
     headers, _ = _auth_headers()
     arr = np.zeros((224, 224, 3), dtype=np.uint8)
@@ -236,8 +261,19 @@ def test_marketplace():
     assert r.status_code == 201, r.text
     lid = r.json()["id"]
     assert client.get("/api/marketplace/listings").status_code == 200
-    assert client.get(f"/api/marketplace/listings/{lid}").status_code == 200
+    got = client.get(f"/api/marketplace/listings/{lid}")
+    assert got.status_code == 200 and got.json()["seller_name"] == "Test Farmer"
     assert client.get("/api/marketplace/my-listings", headers=headers).status_code == 200
+    sold = client.patch(f"/api/marketplace/listings/{lid}", headers=headers, json={"status": "sold"})
+    assert sold.status_code == 200 and sold.json()["status"] == "sold"
+    # sold listings drop out of the public browse feed
+    assert all(li["id"] != lid for li in client.get("/api/marketplace/listings").json())
+    bad = client.patch(f"/api/marketplace/listings/{lid}", headers=headers, json={"status": "x"})
+    assert bad.status_code == 422
+    other, _ = _auth_headers("other@example.com")
+    assert client.patch(f"/api/marketplace/listings/{lid}", headers=other,
+                        json={"status": "active"}).status_code == 403
+    assert client.delete(f"/api/marketplace/listings/{lid}", headers=headers).status_code == 204
 
 
 def test_community():
@@ -257,8 +293,17 @@ def test_community():
     assert c.status_code == 201
     assert len(c.json()["comments"]) == 1
     like = client.post(f"/api/community/posts/{pid}/like", headers=headers)
-    assert like.json()["likes"] == 1
+    assert like.json()["likes"] == 1 and like.json()["liked_by_me"] is True
+    # liking again toggles it off (one like per user)
+    unlike = client.post(f"/api/community/posts/{pid}/like", headers=headers)
+    assert unlike.json()["likes"] == 0 and unlike.json()["liked_by_me"] is False
     assert client.get("/api/community/posts").status_code == 200
+    listed = client.get("/api/community/posts", headers=headers).json()
+    assert any(p["id"] == pid for p in listed)
+    # another user cannot delete it; the author can
+    other, _ = _auth_headers("other@example.com")
+    assert client.delete(f"/api/community/posts/{pid}", headers=other).status_code == 403
+    assert client.delete(f"/api/community/posts/{pid}", headers=headers).status_code == 204
 
 
 def test_chat_stream():
@@ -280,6 +325,53 @@ def test_chat_stream():
         params={"message": "Tell me about crop rotation", "token": token, "session_id": "s1"},
     )
     assert r.status_code == 200
-    # history persisted
+    # history persisted, and each question is stored exactly once
     h = client.get("/api/chat/history", headers=headers, params={"session_id": "s1"})
     assert h.status_code == 200 and len(h.json()) >= 2
+    users = [m["content"] for m in h.json() if m["role"] == "user"]
+    assert users.count("How do I improve my maize yield?") == 1
+    # conversation list + delete
+    sessions = client.get("/api/chat/sessions", headers=headers).json()
+    s1 = next(s for s in sessions if s["session_id"] == "s1")
+    assert s1["title"].startswith("How do I improve") and s1["message_count"] >= 2
+    assert client.delete("/api/chat/sessions/s1", headers=headers).status_code == 204
+    assert client.get("/api/chat/history", headers=headers, params={"session_id": "s1"}).json() == []
+    # empty messages are rejected
+    assert client.post("/api/chat/stream", headers=headers, json={"message": "  "}).status_code == 422
+
+
+def test_morning_briefing_offline():
+    headers, _ = _auth_headers()
+    r = client.get("/api/briefing", headers=headers)
+    assert r.status_code == 200, r.text
+    b = r.json()
+    for key in ("headline", "focus_today", "farm_tip", "highlights", "articles", "generated_by"):
+        assert key in b
+    assert b["generated_by"] == "rule-based"
+    assert len(b["focus_today"]) == 3
+    # second call is served from cache; refresh=true regenerates
+    assert client.get("/api/briefing", headers=headers).json()["cached"] is True
+    assert client.get("/api/briefing", headers=headers, params={"refresh": True}).json()["cached"] is False
+
+
+def test_weather_disabled_returns_503():
+    headers, _ = _auth_headers()
+    r = client.get("/api/weather", headers=headers, params={"location": "Ibadan"})
+    assert r.status_code == 503
+
+
+def test_auth_required():
+    for path in ("/api/briefing", "/api/advisory", "/api/news", "/api/chat/sessions",
+                 "/api/diagnosis/history", "/api/marketplace/feed"):
+        assert client.get(path).status_code == 401, path
+    bad = client.get("/api/auth/me", headers={"Authorization": "Bearer nope"})
+    assert bad.status_code == 401
+
+
+def test_register_duplicate_and_bad_login():
+    _auth_headers("dupe@example.com")
+    r = client.post("/api/auth/register", json={"email": "dupe@example.com",
+                    "full_name": "D", "password": "secret123"})
+    assert r.status_code == 400
+    r = client.post("/api/auth/login", json={"email": "dupe@example.com", "password": "wrong!!"})
+    assert r.status_code == 401
