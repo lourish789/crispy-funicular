@@ -32,6 +32,7 @@ export const api = {
   // auth
   register: (b) => request("/api/auth/register", { method: "POST", body: b }),
   login: (b) => request("/api/auth/login", { method: "POST", body: b }),
+  demo: (role) => request("/api/auth/demo", { method: "POST", body: { role } }),
   firebaseAuth: (id_token, role) =>
     request("/api/auth/firebase", { method: "POST", body: { id_token, role } }),
   me: () => request("/api/auth/me"),

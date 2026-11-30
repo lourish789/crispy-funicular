@@ -8,7 +8,7 @@ const ROLES = [
 ];
 
 export default function Login() {
-  const { login, register, firebaseLogin } = useAuth();
+  const { login, register, demoLogin, firebaseLogin } = useAuth();
   const [mode, setMode] = useState("login");
   const [role, setRole] = useState("farmer");
   const [form, setForm] = useState({ full_name: "", email: "", password: "" });
@@ -26,6 +26,22 @@ export default function Login() {
       else await register(form.full_name, form.email, form.password, role);
     } catch (err) {
       setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function demo(r) {
+    setError("");
+    setBusy(true);
+    try {
+      await demoLogin(r);
+    } catch (err) {
+      setError(
+        err.message === "Failed to fetch"
+          ? "The server is waking up (this takes up to a minute). Please try again."
+          : err.message
+      );
     } finally {
       setBusy(false);
     }
@@ -68,6 +84,19 @@ export default function Login() {
             {mode === "login" ? "Log in to your dashboard." : "Join as a farmer or a buyer."}
           </p>
           {error && <div className="error-box">{error}</div>}
+
+          <div className="demo-panel">
+            <div className="demo-title">Just looking? Try the demo, no sign-up needed</div>
+            <div className="demo-buttons">
+              <button type="button" className="btn secondary" disabled={busy} onClick={() => demo("farmer")}>
+                🌾 Explore as a Farmer
+              </button>
+              <button type="button" className="btn secondary" disabled={busy} onClick={() => demo("buyer")}>
+                🛍️ Explore as a Buyer
+              </button>
+            </div>
+          </div>
+          <div className="divider"><span>or use your account</span></div>
 
           {mode === "register" && (
             <div className="field">

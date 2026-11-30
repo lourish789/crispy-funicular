@@ -375,3 +375,38 @@ def test_register_duplicate_and_bad_login():
     assert r.status_code == 400
     r = client.post("/api/auth/login", json={"email": "dupe@example.com", "password": "wrong!!"})
     assert r.status_code == 401
+
+
+def test_demo_login_creates_sandbox_with_sample_data():
+    r = client.post("/api/auth/demo", json={"role": "farmer"})
+    assert r.status_code == 201, r.text
+    farmer = r.json()
+    assert farmer["user"]["is_demo"] and farmer["user"]["role"] == "farmer"
+    fh = {"Authorization": f"Bearer {farmer['access_token']}"}
+    # each click is its own account, so visitors don't collide
+    other = client.post("/api/auth/demo", json={"role": "farmer"}).json()
+    assert other["user"]["email"] != farmer["user"]["email"]
+
+    feed = client.get("/api/marketplace/feed", headers=fh).json()
+    assert feed and all(l["listing_type"] == "buy" for l in feed)
+    assert client.get("/api/marketplace/my-listings", headers=fh).json()
+    assert client.get("/api/diagnosis/history", headers=fh).json()
+    assert client.get("/api/community/posts", headers=fh).json()
+
+    buyer = client.post("/api/auth/demo", json={"role": "buyer"}).json()
+    bh = {"Authorization": f"Bearer {buyer['access_token']}"}
+    feed = client.get("/api/marketplace/feed", headers=bh).json()
+    assert feed and all(l["listing_type"] == "sell" for l in feed)
+
+    # seed accounts have no password and can't be logged into
+    r = client.post("/api/auth/login", json={"email": "amina.bello@example.com", "password": ""})
+    assert r.status_code == 401
+
+
+def test_cors_allows_vercel_frontend():
+    for origin, ok in (("https://agritech-suite.vercel.app", True),
+                       ("https://agritech-suite-abc123-flourishs-projects.vercel.app", True),
+                       ("https://evil.vercel.app", False)):
+        r = client.options("/api/auth/login", headers={
+            "Origin": origin, "Access-Control-Request-Method": "POST"})
+        assert (r.status_code == 200) is ok, origin

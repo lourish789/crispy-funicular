@@ -50,6 +50,11 @@ class UserOut(UserBase):
     irrigation: str | None = None
     goals: str | None = None
     created_at: dt.datetime
+    is_demo: bool = False
+
+
+class DemoLoginRequest(BaseModel):
+    role: str = "farmer"
 
 
 class Token(BaseModel):

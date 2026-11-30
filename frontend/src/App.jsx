@@ -23,6 +23,12 @@ export default function App() {
     <div className="app-shell">
       {user && <Navbar />}
       <main className={user ? "app-main" : ""}>
+        {user?.is_demo && (
+          <div className="demo-banner">
+            <strong>Demo account.</strong> Marketplace and community posts are sample data.
+            Log out and create an account to save your own farm.
+          </div>
+        )}
         <Routes>
           <Route path="/login" element={user ? <Navigate to="/" /> : <Login />} />
           <Route path="/" element={<Protected><Dashboard /></Protected>} />

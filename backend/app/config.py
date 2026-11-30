@@ -63,6 +63,11 @@ class Settings(BaseSettings):
 
     # CORS — comma-separated list of allowed frontend origins
     frontend_origin: str = "http://localhost:5173"
+    # Also allowed: the Vercel production URL and this project's preview URLs.
+    frontend_origin_regex: str = r"https://agritech-suite(-[a-z0-9-]+)?\.vercel\.app"
+
+    # Demo mode: sample marketplace/community data + one-click sandbox accounts
+    demo_enabled: bool = True
 
     @property
     def sqlalchemy_url(self) -> str:

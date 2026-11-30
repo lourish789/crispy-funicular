@@ -18,7 +18,13 @@ from app.routers import (
     marketplace,
     news,
 )
-from app.services import cv_model_service, firebase_service, llm_service, rag_service
+from app.services import (
+    cv_model_service,
+    demo_service,
+    firebase_service,
+    llm_service,
+    rag_service,
+)
 
 
 @asynccontextmanager
@@ -29,6 +35,8 @@ async def lifespan(app: FastAPI):
         created = rag_service.seed_knowledge_base(db)
         if created:
             print(f"[AgriTech] Seeded {created} knowledge chunks for RAG.")
+        if settings.demo_enabled and demo_service.seed(db):
+            print("[AgriTech] Seeded demo marketplace and community data.")
     finally:
         db.close()
     # Load local CV models in the background so the first scan never blocks
@@ -52,6 +60,7 @@ _allow_all = "*" in _origins
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"] if _allow_all else [*_origins, "http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origin_regex=None if _allow_all else (settings.frontend_origin_regex or None),
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],

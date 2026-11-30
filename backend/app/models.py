@@ -67,6 +67,11 @@ class User(Base):
     posts: Mapped[list[Post]] = relationship(back_populates="author")
     chat_messages: Mapped[list[ChatMessage]] = relationship(back_populates="user")
 
+    @property
+    def is_demo(self) -> bool:
+        e = (self.email or "").lower()
+        return e.startswith("demo-") and e.endswith("@example.com")
+
     def profile_summary(self) -> str:
         """Compact natural-language profile injected into the LLM context window."""
         parts = [f"Name: {self.full_name}"]

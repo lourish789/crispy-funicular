@@ -4,10 +4,12 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.database import get_db
 from app.dependencies import get_current_user
 from app.models import User, normalize_role
 from app.schemas import (
+    DemoLoginRequest,
     FirebaseLoginRequest,
     LoginRequest,
     ProfileUpdate,
@@ -16,7 +18,7 @@ from app.schemas import (
     UserOut,
 )
 from app.security import create_access_token, hash_password, verify_password
-from app.services import firebase_service
+from app.services import demo_service, firebase_service
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -71,6 +73,16 @@ def firebase_login(payload: FirebaseLoginRequest, db: Session = Depends(get_db))
         db.commit()
         db.refresh(user)
 
+    token = create_access_token(user.email)
+    return Token(access_token=token, user=UserOut.model_validate(user))
+
+
+@router.post("/demo", response_model=Token, status_code=201)
+def demo_login(payload: DemoLoginRequest, db: Session = Depends(get_db)):
+    """One-click sandbox: a fresh demo account (farmer or buyer) with sample data."""
+    if not settings.demo_enabled:
+        raise HTTPException(status_code=404, detail="Demo mode is disabled")
+    user = demo_service.create_demo_user(db, payload.role)
     token = create_access_token(user.email)
     return Token(access_token=token, user=UserOut.model_validate(user))
 

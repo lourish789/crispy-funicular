@@ -34,6 +34,13 @@ export function AuthProvider({ children }) {
     return data.user;
   }
 
+  async function demoLogin(role = "farmer") {
+    const data = await api.demo(role);
+    setToken(data.access_token);
+    setUser(data.user);
+    return data.user;
+  }
+
   async function firebaseLogin(role = "farmer") {
     const idToken = await googleSignIn();
     const data = await api.firebaseAuth(idToken, role);
@@ -55,7 +62,7 @@ export function AuthProvider({ children }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, loading, login, register, firebaseLogin, logout, refresh, setUser }}
+      value={{ user, loading, login, register, demoLogin, firebaseLogin, logout, refresh, setUser }}
     >
       {children}
     </AuthContext.Provider>
