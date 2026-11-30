@@ -397,6 +397,10 @@ def test_demo_login_creates_sandbox_with_sample_data():
     bh = {"Authorization": f"Bearer {buyer['access_token']}"}
     feed = client.get("/api/marketplace/feed", headers=bh).json()
     assert feed and all(l["listing_type"] == "sell" for l in feed)
+    # demo farmers' sample listings stay private, so the shared market isn't flooded
+    assert not any(l["seller_name"] == "Demo Farmer" for l in feed)
+    public = client.get("/api/marketplace/listings").json()
+    assert not any(l["seller_name"] in ("Demo Farmer", "Demo Buyer") for l in public)
 
     # seed accounts have no password and can't be logged into
     r = client.post("/api/auth/login", json={"email": "amina.bello@example.com", "password": ""})

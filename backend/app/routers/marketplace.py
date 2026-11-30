@@ -18,6 +18,10 @@ ROLE_LISTING_TYPE = {ROLE_FARMER: "sell", ROLE_BUYER: "buy"}
 # The complementary feed each role wants to see (connect buyers <-> sellers):
 ROLE_FEED_TYPE = {ROLE_FARMER: "buy", ROLE_BUYER: "sell"}
 
+# Demo sandbox accounts' listings are private to their owner, so many demo
+# visitors don't flood the shared marketplace with duplicate sample listings.
+_not_demo_seller = ~Listing.seller.has(User.email.like("demo-%@example.com"))
+
 
 @router.get("/listings", response_model=list[ListingOut])
 def list_listings(
@@ -27,7 +31,7 @@ def list_listings(
     db: Session = Depends(get_db),
     limit: int = Query(50, le=100),
 ):
-    q = db.query(Listing).filter(Listing.status == "active")
+    q = db.query(Listing).filter(Listing.status == "active", _not_demo_seller)
     if category:
         q = q.filter(Listing.category == category)
     if listing_type:
@@ -52,6 +56,7 @@ def role_feed(
             Listing.status == "active",
             Listing.listing_type == wanted,
             Listing.seller_id != current.id,
+            _not_demo_seller,
         )
         .order_by(Listing.created_at.desc())
         .limit(limit)
