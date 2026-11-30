@@ -297,7 +297,7 @@ def _diagnose_images(
         )
         result = llm_service.json_completion(
             [
-                {"role": "system", "content": "You return only valid JSON."},
+                {"role": "system", "content": "You return only valid JSON. Never use emojis."},
                 {"role": "user", "content": text_prompt},
             ]
         )
@@ -473,7 +473,7 @@ def _advice_for_label(label: str, subject: str, crop_hint: str | None) -> dict:
     )
     ai = llm_service.json_completion(
         [
-            {"role": "system", "content": "You return only valid JSON."},
+            {"role": "system", "content": "You return only valid JSON. Never use emojis."},
             {"role": "user", "content": prompt},
         ]
     )

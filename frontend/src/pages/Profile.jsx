@@ -1,6 +1,13 @@
 import { useState } from "react";
+import { CircleCheck, ShoppingBasket, Sprout } from "lucide-react";
 import { useAuth } from "../auth.jsx";
 import { api } from "../api.js";
+import { PageHero } from "../components/ui.jsx";
+
+const ROLES = [
+  { key: "farmer", icon: Sprout, title: "Farmer", sub: "I grow and sell produce" },
+  { key: "buyer", icon: ShoppingBasket, title: "Buyer", sub: "I source produce from farms" },
+];
 
 export default function Profile() {
   const { user, setUser } = useAuth();
@@ -18,61 +25,93 @@ export default function Profile() {
     goals: user?.goals || "",
   });
   const [saved, setSaved] = useState(false);
+  const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const set = (k) => (e) => { setSaved(false); setForm({ ...form, [k]: e.target.value }); };
 
   async function save(e) {
     e.preventDefault();
     setBusy(true);
     setSaved(false);
+    setError("");
     const payload = {
       ...form,
       farm_size_hectares: form.farm_size_hectares ? parseFloat(form.farm_size_hectares) : null,
-      farming_experience_years: form.farming_experience_years ? parseInt(form.farming_experience_years) : null,
+      farming_experience_years: form.farming_experience_years ? parseInt(form.farming_experience_years, 10) : null,
     };
     try {
-      const updated = await api.updateProfile(payload);
-      setUser(updated);
+      setUser(await api.updateProfile(payload));
       setSaved(true);
-    } finally { setBusy(false); }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
   }
 
-  return (
-    <div style={{ maxWidth: 720 }}>
-      <div className="page-head">
-        <h1>👤 Farm Profile</h1>
-        <p>This context personalizes your advisory, news, and AI assistant.</p>
-      </div>
+  const Field = ({ k, label, ...rest }) => (
+    <div className="field"><label>{label}</label><input className="input" value={form[k]} onChange={set(k)} {...rest} /></div>
+  );
 
-      <form className="card" onSubmit={save}>
-        {saved && <div className="error-box" style={{ background: "#e7f6ec", color: "var(--green-700)" }}>✔ Profile saved.</div>}
-        <div className="field">
-          <label>Account role</label>
-          <div className="role-picker" style={{ maxWidth: 420 }}>
-            {[
-              { key: "farmer", icon: "🌾", title: "Farmer", sub: "Producer / seller" },
-              { key: "buyer", icon: "🛍️", title: "Buyer", sub: "Consumer / buyer" },
-            ].map((r) => (
-              <div key={r.key} className={"role-option" + (form.role === r.key ? " active" : "")} onClick={() => setForm({ ...form, role: r.key })}>
-                <span className="role-emoji">{r.icon}</span>
-                <div><div className="role-title">{r.title}</div><div className="role-sub">{r.sub}</div></div>
-              </div>
-            ))}
+  return (
+    <div className="fade-up">
+      <PageHero image="/img/hero-profile.jpg" eyebrow="Farm profile" title="Tell us about your farm.">
+        Everything here shapes your advisory, news, morning brief and the AI expert's answers.
+      </PageHero>
+
+      <form className="card settings" onSubmit={save}>
+        {saved && <div className="alert success mb-3"><CircleCheck size={18} /> Profile saved.</div>}
+        {error && <div className="alert danger mb-3">{error}</div>}
+
+        <section className="settings-section">
+          <div><h3>Account</h3><p>How you use the platform.</p></div>
+          <div>
+            <div className="role-cards mb-3">
+              {ROLES.map(({ key, icon: Icon, title, sub }) => (
+                <button type="button" key={key} className={"role-card" + (form.role === key ? " active" : "")} onClick={() => { setSaved(false); setForm({ ...form, role: key }); }}>
+                  <span className="r-icon"><Icon size={18} /></span>
+                  <strong>{title}</strong>
+                  <span>{sub}</span>
+                </button>
+              ))}
+            </div>
+            {Field({ k: "full_name", label: "Full name" })}
           </div>
-        </div>
-        <div className="grid cols-2">
-          <div className="field"><label>Full name</label><input value={form.full_name} onChange={set("full_name")} /></div>
-          <div className="field"><label>Location (city/state)</label><input value={form.location} onChange={set("location")} placeholder="Ibadan, Oyo" /></div>
-          <div className="field"><label>Country</label><input value={form.country} onChange={set("country")} placeholder="Nigeria" /></div>
-          <div className="field"><label>Farm size (hectares)</label><input type="number" step="0.1" value={form.farm_size_hectares} onChange={set("farm_size_hectares")} /></div>
-          <div className="field"><label>Primary crops (comma-separated)</label><input value={form.primary_crops} onChange={set("primary_crops")} placeholder="maize, tomato, cassava" /></div>
-          <div className="field"><label>Livestock (comma-separated)</label><input value={form.livestock} onChange={set("livestock")} placeholder="poultry, goats" /></div>
-          <div className="field"><label>Experience (years)</label><input type="number" value={form.farming_experience_years} onChange={set("farming_experience_years")} /></div>
-          <div className="field"><label>Soil type</label><input value={form.soil_type} onChange={set("soil_type")} placeholder="loamy" /></div>
-          <div className="field"><label>Irrigation</label><input value={form.irrigation} onChange={set("irrigation")} placeholder="drip / rain-fed" /></div>
-        </div>
-        <div className="field"><label>Goals</label><textarea rows={3} value={form.goals} onChange={set("goals")} placeholder="What do you want to achieve this year?" /></div>
-        <button className="btn primary" disabled={busy}>{busy ? "Saving…" : "Save profile"}</button>
+        </section>
+
+        <section className="settings-section">
+          <div><h3>Location</h3><p>Used for local news, weather and nearby buyers.</p></div>
+          <div className="field-row">
+            {Field({ k: "location", label: "Town or state", placeholder: "Ibadan, Oyo" })}
+            {Field({ k: "country", label: "Country", placeholder: "Nigeria" })}
+          </div>
+        </section>
+
+        <section className="settings-section">
+          <div><h3>Farm</h3><p>What you grow and raise.</p></div>
+          <div>
+            <div className="field-row">
+              {Field({ k: "primary_crops", label: "Main crops", placeholder: "maize, tomato, cassava" })}
+              {Field({ k: "livestock", label: "Livestock", placeholder: "poultry, goats" })}
+            </div>
+            <div className="field-row three">
+              {Field({ k: "farm_size_hectares", label: "Farm size (ha)", type: "number", step: "0.1" })}
+              {Field({ k: "farming_experience_years", label: "Experience (years)", type: "number" })}
+              {Field({ k: "soil_type", label: "Soil type", placeholder: "loamy" })}
+            </div>
+            {Field({ k: "irrigation", label: "Irrigation", placeholder: "drip, pump, rain-fed" })}
+          </div>
+        </section>
+
+        <section className="settings-section">
+          <div><h3>Goals</h3><p>What you want to achieve this year.</p></div>
+          <div>
+            <div className="field">
+              <textarea className="textarea" rows={3} value={form.goals} onChange={set("goals")} placeholder="e.g. cut tomato losses and sell directly to Lagos buyers" />
+            </div>
+            <button className="btn primary" disabled={busy}>{busy ? <span className="spinner" /> : "Save profile"}</button>
+          </div>
+        </section>
       </form>
     </div>
   );

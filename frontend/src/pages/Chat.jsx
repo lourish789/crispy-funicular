@@ -1,14 +1,24 @@
 import { useEffect, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { Bot, Lightbulb, Send } from "lucide-react";
+import { useAuth } from "../auth.jsx";
 import { api, getToken } from "../api.js";
 
 const SUGGESTIONS = [
   "How do I improve my maize yield this season?",
-  "My tomato leaves have brown spots — what should I do?",
-  "What crops should I diversify into?",
+  "My tomato leaves have brown spots. What should I do?",
+  "Which crops should I diversify into?",
   "How can I reduce post-harvest losses?",
 ];
 
+const mdComponents = {
+  table: (props) => <div className="table-wrap"><table {...props} /></div>,
+  a: (props) => <a {...props} target="_blank" rel="noreferrer" />,
+};
+
 export default function Chat() {
+  const { user } = useAuth();
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
@@ -43,7 +53,6 @@ export default function Chat() {
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
-
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -51,18 +60,17 @@ export default function Chat() {
         const events = buffer.split("\n\n");
         buffer = events.pop() || "";
         for (const evt of events) {
+          if (!evt.includes("event: token")) continue;
           const line = evt.split("\n").find((l) => l.startsWith("data:"));
           if (!line) continue;
-          const isToken = evt.includes("event: token");
-          if (!isToken) continue;
           try {
             const data = JSON.parse(line.slice(5).trim());
             if (data.t) appendToLast(data.t);
-          } catch { /* ignore partials */ }
+          } catch { /* ignore partial frames */ }
         }
       }
     } catch {
-      appendToLast("\n⚠️ The assistant is temporarily unavailable. Please try again.");
+      appendToLast("\n\n_The assistant is temporarily unavailable. Please try again._");
     } finally {
       setStreaming(false);
     }
@@ -76,44 +84,68 @@ export default function Chat() {
     });
   }
 
+  const context = [user?.location, user?.primary_crops].filter(Boolean);
+
   return (
-    <div className="chat-wrap">
-      <div className="page-head">
-        <h1>🤖 Agro — your AI farm expert</h1>
-        <p>Context-aware, streaming responses personalized to your farm profile.</p>
+    <div className="card chat-card fade-up mt-2">
+      <div className="chat-head">
+        <span className="avatar agro"><Bot size={18} /></span>
+        <div className="grow">
+          <strong>AI farm expert</strong>
+          <div className="xs muted">Answers use your farm profile and history</div>
+        </div>
+        <div className="context-chips">
+          {context.map((c) => <span key={c} className="badge truncate" style={{ maxWidth: 200 }}>{c}</span>)}
+        </div>
       </div>
 
       <div className="chat-scroll" ref={scrollRef}>
         {messages.length === 0 ? (
           <div className="chat-empty">
-            <div style={{ fontSize: 46 }}>🌱</div>
-            <h3>Ask me anything about your farm</h3>
-            <p className="muted">I know your crops, location and history.</p>
-            <div className="suggest">
-              {SUGGESTIONS.map((s) => <button key={s} onClick={() => send(s)}>{s}</button>)}
+            <span className="empty-icon"><Bot size={28} /></span>
+            <h2 className="display">Ask anything about your farm</h2>
+            <p className="muted">Disease, soil, prices, planning. I already know your crops and location.</p>
+            <div className="suggest-grid">
+              {SUGGESTIONS.map((s) => (
+                <button key={s} className="suggest" onClick={() => send(s)}><Lightbulb size={16} /> {s}</button>
+              ))}
             </div>
           </div>
         ) : (
-          messages.map((m, i) => (
-            <div key={i} className={"bubble " + (m.role === "user" ? "user" : "bot")}>
-              {m.content}
-              {m.role === "assistant" && streaming && i === messages.length - 1 && !m.content && <span className="blink" />}
-            </div>
-          ))
+          <div className="chat-thread">
+            {messages.map((m, i) => (
+              <div key={i} className={"msg " + (m.role === "user" ? "user" : "bot")}>
+                {m.role !== "user" && <span className="avatar agro"><Bot size={16} /></span>}
+                <div className="bubble">
+                  {m.role === "user" ? m.content : m.content ? (
+                    <div className={"md" + (streaming && i === messages.length - 1 ? " caret" : "")}>
+                      <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdComponents}>{m.content}</ReactMarkdown>
+                    </div>
+                  ) : (
+                    <div className="typing"><span /><span /><span /></div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
         )}
       </div>
 
-      <div className="chat-input">
-        <input
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && send()}
-          placeholder="Type your question…"
-          disabled={streaming}
-        />
-        <button className="btn primary" onClick={() => send()} disabled={streaming || !input.trim()}>
-          {streaming ? <span className="spinner" /> : "Send"}
-        </button>
+      <div className="composer-wrap">
+        <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
+          <textarea
+            rows={1}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
+            placeholder="Ask a farming question"
+            disabled={streaming}
+          />
+          <button className="btn primary icon" disabled={streaming || !input.trim()} aria-label="Send">
+            {streaming ? <span className="spinner" /> : <Send size={18} />}
+          </button>
+        </form>
+        <div className="composer-note">AI advice can be wrong. Confirm treatments with a local extension officer or vet.</div>
       </div>
     </div>
   );

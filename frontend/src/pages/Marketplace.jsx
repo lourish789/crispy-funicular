@@ -1,17 +1,27 @@
 import { useEffect, useState } from "react";
+import { MapPin, Plus, Search, ShoppingBasket, Trash2, X } from "lucide-react";
 import { useAuth } from "../auth.jsx";
 import { api } from "../api.js";
+import { Avatar, PageHero, formatPrice, timeAgo } from "../components/ui.jsx";
 
-const CATEGORIES = ["all", "produce", "tools", "fertilizers", "seeds", "livestock", "machinery"];
-const CAT_IMG = {
-  produce: "https://images.unsplash.com/photo-1518977676601-b53f82aba655?auto=format&fit=crop&w=600&q=60",
-  tools: "https://images.unsplash.com/photo-1416879595882-3373a0480b5b?auto=format&fit=crop&w=600&q=60",
-  fertilizers: "https://images.unsplash.com/photo-1592982537447-7440770cbfc9?auto=format&fit=crop&w=600&q=60",
-  seeds: "https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?auto=format&fit=crop&w=600&q=60",
-  livestock: "https://images.unsplash.com/photo-1500595046743-cd271d694d30?auto=format&fit=crop&w=600&q=60",
-  machinery: "https://images.unsplash.com/photo-1605000797499-95a51c5269ae?auto=format&fit=crop&w=600&q=60",
-};
-const DEFAULT_IMG = "https://images.unsplash.com/photo-1607921090707-c2f6c3f2d1c5?auto=format&fit=crop&w=600&q=60";
+const CATEGORIES = ["all", "produce", "seeds", "fertilizers", "livestock", "tools", "machinery"];
+const catImg = (c) => (CATEGORIES.includes(c) && c !== "all" ? `/img/cat-${c}.jpg` : "/img/cat-default.jpg");
+
+// Match a photo to what's actually being sold; order matters ("poultry manure" is fertiliser).
+const KEYWORD_IMG = [
+  [/manure|compost|fertili[sz]er|npk|urea/i, "/img/cat-fertilizers.jpg"],
+  [/sprayer|hoe|cutlass|tool/i, "/img/cat-tools.jpg"],
+  [/tractor|harvester|machine/i, "/img/cat-machinery.jpg"],
+  [/stem|seedling|seed/i, "/img/cat-default.jpg"],
+  [/tomato/i, "/img/p-tomato.jpg"],
+  [/pepper|tatashe|chil+i/i, "/img/p-pepper.jpg"],
+  [/maize|corn/i, "/img/p-maize.jpg"],
+  [/chicken|broiler|poultry|layer|hen|egg/i, "/img/p-poultry.jpg"],
+  [/goat|sheep|ram/i, "/img/p-goat.jpg"],
+  [/cattle|cow|bull/i, "/img/cat-livestock.jpg"],
+  [/vegetable|okra|spinach|ugwu|cabbage|onion/i, "/img/p-vegetables.jpg"],
+];
+const listingImg = (l) => KEYWORD_IMG.find(([re]) => re.test(l.title))?.[1] || catImg(l.category);
 
 export default function Marketplace() {
   const { user } = useAuth();
@@ -32,78 +42,55 @@ export default function Marketplace() {
   useEffect(load, [cat]);
 
   return (
-    <div>
-      <div className="page-head row spread">
-        <div>
-          <h1>🛒 Agribusiness Marketplace</h1>
-          <p>{isFarmer
-            ? "Sell your produce & inputs, and see what buyers are looking for."
-            : "Discover produce & inputs for sale, and post what you're looking to buy."}</p>
-        </div>
-        <button className="btn primary" onClick={() => setShowModal(true)}>
-          {isFarmer ? "+ Sell something" : "+ Post a request"}
-        </button>
-      </div>
+    <div className="fade-up">
+      <PageHero
+        image="/img/hero-market.jpg"
+        eyebrow="Marketplace"
+        title={isFarmer ? "Sell straight to the people who buy." : "Buy straight from the farm."}
+        actions={
+          <button className="btn accent" onClick={() => setShowModal(true)}>
+            <Plus size={17} /> {isFarmer ? "Sell something" : "Post a request"}
+          </button>
+        }
+      >
+        {isFarmer
+          ? "List your produce and inputs, and see exactly what buyers are asking for."
+          : "Browse produce and inputs from farmers, and post what you need to source."}
+      </PageHero>
 
       {feed.length > 0 && (
-        <div style={{ marginBottom: 26 }}>
-          <h2 style={{ fontSize: 18, marginBottom: 12 }}>
-            {isFarmer ? "🔔 Buyers looking for produce" : "🌱 Fresh from farmers"}
-          </h2>
+        <section className="mb-3">
+          <h2 className="section-title">{isFarmer ? "Buyers looking for produce" : "Fresh from farmers"}</h2>
           <div className="grid cols-3">
-            {feed.slice(0, 3).map((l) => (
-              <div key={l.id} className="card listing-card">
-                <div className="row spread">
-                  <span className={"pill" + (l.listing_type === "buy" ? " amber" : "")}>
-                    {l.listing_type === "buy" ? "Wanted" : l.category}
-                  </span>
-                </div>
-                <h3 style={{ margin: "8px 0 4px" }}>{l.title}</h3>
-                <p className="muted" style={{ fontSize: 13.5, margin: "0 0 8px" }}>{l.description.slice(0, 90)}</p>
-                <div className="row spread">
-                  <span className="listing-price">{l.currency} {l.price}<span className="muted" style={{ fontSize: 13, fontWeight: 400 }}>/{l.unit}</span></span>
-                  <span className="muted" style={{ fontSize: 12 }}>📍 {l.location || "—"}</span>
-                </div>
-              </div>
-            ))}
+            {feed.slice(0, 3).map((l) => <ListingCard key={l.id} l={l} />)}
           </div>
-        </div>
+        </section>
       )}
 
-      <div className="row" style={{ marginBottom: 14 }}>
-        <input placeholder="Search listings…" value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => e.key === "Enter" && load()} style={{ maxWidth: 320 }} />
-        <button className="btn outline" onClick={load}>Search</button>
-      </div>
-
-      <div className="tag-row">
+      <h2 className="section-title">All listings</h2>
+      <form className="toolbar" onSubmit={(e) => { e.preventDefault(); load(); }}>
+        <div className="input-wrap">
+          <Search size={17} />
+          <input className="input" placeholder="Search tomatoes, maize, sprayers" value={search} onChange={(e) => setSearch(e.target.value)} />
+        </div>
+        <button className="btn outline">Search</button>
+      </form>
+      <div className="chips scroll mb-3">
         {CATEGORIES.map((c) => (
-          <div key={c} className={"tag" + (cat === c ? " active" : "")} onClick={() => setCat(c)}>{c}</div>
+          <button key={c} className={"chip" + (cat === c ? " active" : "")} onClick={() => setCat(c)}>{c}</button>
         ))}
       </div>
 
       {listings.length === 0 ? (
-        <div className="card" style={{ textAlign: "center", padding: 40 }}>
-          <div style={{ fontSize: 40 }}>🧺</div>
-          <p className="muted">No listings yet. Be the first to post!</p>
+        <div className="card empty">
+          <span className="empty-icon"><ShoppingBasket size={28} /></span>
+          <h3>No listings here yet</h3>
+          <p>Try another category, or be the first to post.</p>
         </div>
       ) : (
         <div className="grid cols-3">
           {listings.map((l) => (
-            <div key={l.id} className="card listing-card">
-              <img src={l.image_url || CAT_IMG[l.category] || DEFAULT_IMG} alt="" onError={(e) => (e.target.src = DEFAULT_IMG)} />
-              <div className="row spread">
-                <span className={"pill" + (l.listing_type === "buy" ? " amber" : "")}>{l.listing_type === "buy" ? "Wanted" : l.category}</span>
-                {l.seller_id === user?.id && (
-                  <a className="muted" style={{ cursor: "pointer", fontSize: 13 }} onClick={() => api.deleteListing(l.id).then(load)}>Delete</a>
-                )}
-              </div>
-              <h3 style={{ margin: "8px 0 4px" }}>{l.title}</h3>
-              <p className="muted" style={{ fontSize: 13.5, margin: "0 0 8px" }}>{l.description.slice(0, 90)}</p>
-              <div className="row spread">
-                <span className="listing-price">{l.currency} {l.price}<span className="muted" style={{ fontSize: 13, fontWeight: 400 }}>/{l.unit}</span></span>
-                <span className="muted" style={{ fontSize: 12 }}>📍 {l.location || "—"}</span>
-              </div>
-            </div>
+            <ListingCard key={l.id} l={l} mine={l.seller_id === user?.id} onDelete={() => api.deleteListing(l.id).then(load)} />
           ))}
         </div>
       )}
@@ -113,10 +100,39 @@ export default function Marketplace() {
   );
 }
 
+function ListingCard({ l, mine, onDelete }) {
+  const wanted = l.listing_type === "buy";
+  return (
+    <div className="card pad-0 hover listing">
+      <div className="listing-img">
+        <img src={l.image_url || listingImg(l)} alt="" loading="lazy" onError={(e) => { e.currentTarget.src = listingImg(l); }} />
+        <span className={"badge " + (wanted ? "gold" : "solid")}>{wanted ? "Wanted" : l.category}</span>
+      </div>
+      <div className="listing-body">
+        <h3>{l.title}</h3>
+        <p className="small muted clamp-2">{l.description}</p>
+        <div className="price">
+          {formatPrice(l.price, l.currency)} <small>per {l.unit}</small>
+        </div>
+        <div className="listing-foot">
+          <span className="row gap-xs truncate"><MapPin size={13} /> {l.location || "Location not set"}</span>
+          {mine ? (
+            <button className="btn ghost sm" onClick={onDelete}><Trash2 size={14} /> Delete</button>
+          ) : (
+            <span className="row gap-xs">
+              <Avatar name={l.seller_name || "?"} size="sm" /> {timeAgo(l.created_at)}
+            </span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function ListingModal({ isFarmer, onClose, onCreated }) {
   const [form, setForm] = useState({
     title: "", description: "", category: "produce",
-    price: "", currency: "USD", unit: "kg", quantity: 1, location: "", image_url: "",
+    price: "", currency: "NGN", unit: "kg", quantity: 1, location: "", image_url: "",
   });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -133,33 +149,37 @@ function ListingModal({ isFarmer, onClose, onCreated }) {
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="overlay" onClick={onClose}>
       <form className="modal" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
-        <h2 style={{ fontSize: 22 }}>{isFarmer ? "Sell a product" : "Post a buy request"}</h2>
-        <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>
-          {isFarmer
-            ? "Listed as a sell offer visible to buyers."
-            : "Listed as a wanted request visible to farmers."}
-        </p>
-        {error && <div className="error-box">{error}</div>}
-        <div className="field"><label>Title</label><input value={form.title} onChange={set("title")} required placeholder={isFarmer ? "Fresh organic tomatoes" : "Looking for 500kg maize"} /></div>
-        <div className="field"><label>Description</label><textarea rows={3} value={form.description} onChange={set("description")} required /></div>
-        <div className="row">
-          <div className="field" style={{ flex: 1 }}><label>Category</label>
-            <select value={form.category} onChange={set("category")}>
-              {CATEGORIES.filter((c) => c !== "all").map((c) => <option key={c}>{c}</option>)}
-            </select>
+        <div className="modal-head">
+          <div>
+            <h2>{isFarmer ? "Sell a product" : "Post a buy request"}</h2>
+            <p>{isFarmer ? "Buyers will see this in their feed." : "Farmers will see this in their feed."}</p>
           </div>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close"><X size={18} /></button>
         </div>
-        <div className="row">
-          <div className="field" style={{ flex: 1 }}><label>Price</label><input type="number" step="0.01" value={form.price} onChange={set("price")} required /></div>
-          <div className="field" style={{ width: 90 }}><label>Currency</label><input value={form.currency} onChange={set("currency")} /></div>
-          <div className="field" style={{ width: 90 }}><label>Unit</label><input value={form.unit} onChange={set("unit")} /></div>
+        <div className="modal-body">
+          {error && <div className="alert danger mb-3">{error}</div>}
+          <div className="field"><label>Title</label><input className="input" value={form.title} onChange={set("title")} required placeholder={isFarmer ? "Fresh Roma tomatoes" : "Looking for 500 kg of maize"} /></div>
+          <div className="field"><label>Description</label><textarea className="textarea" rows={3} value={form.description} onChange={set("description")} required /></div>
+          <div className="field-row">
+            <div className="field"><label>Category</label>
+              <select className="select" value={form.category} onChange={set("category")}>
+                {CATEGORIES.filter((c) => c !== "all").map((c) => <option key={c}>{c}</option>)}
+              </select>
+            </div>
+            <div className="field"><label>Quantity</label><input className="input" type="number" min="1" value={form.quantity} onChange={set("quantity")} /></div>
+          </div>
+          <div className="field-row three">
+            <div className="field"><label>Price</label><input className="input" type="number" step="0.01" value={form.price} onChange={set("price")} required /></div>
+            <div className="field"><label>Currency</label><input className="input" value={form.currency} onChange={set("currency")} /></div>
+            <div className="field"><label>Unit</label><input className="input" value={form.unit} onChange={set("unit")} placeholder="kg, bag, basket" /></div>
+          </div>
+          <div className="field"><label>Image URL (optional)</label><input className="input" value={form.image_url} onChange={set("image_url")} placeholder="https://" /></div>
         </div>
-        <div className="field"><label>Image URL (optional)</label><input value={form.image_url} onChange={set("image_url")} placeholder="https://…" /></div>
-        <div className="row spread" style={{ marginTop: 8 }}>
+        <div className="modal-foot">
           <button type="button" className="btn outline" onClick={onClose}>Cancel</button>
-          <button className="btn primary" disabled={busy}>{busy ? "Posting…" : "Post listing"}</button>
+          <button className="btn primary" disabled={busy}>{busy ? <span className="spinner" /> : "Post listing"}</button>
         </div>
       </form>
     </div>

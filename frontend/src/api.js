@@ -9,6 +9,13 @@ export function setToken(t) {
   else localStorage.removeItem("agri_token");
 }
 
+let slowCount = 0;
+function markSlow(delta) {
+  if (delta) slowCount += 1;
+  else if (slowCount > 0) slowCount -= 1;
+  window.dispatchEvent(new CustomEvent("api-slow", { detail: slowCount > 0 }));
+}
+
 async function request(path, { method = "GET", body, isForm = false } = {}) {
   const headers = {};
   const token = getToken();
@@ -18,7 +25,16 @@ async function request(path, { method = "GET", body, isForm = false } = {}) {
     headers["Content-Type"] = "application/json";
     payload = JSON.stringify(body);
   }
-  const res = await fetch(`${BASE}${path}`, { method, headers, body: payload });
+  // The free backend sleeps when idle; tell the UI when a request is slow so
+  // it can explain the wait instead of looking frozen.
+  const slow = setTimeout(() => markSlow(1), 3500);
+  let res;
+  try {
+    res = await fetch(`${BASE}${path}`, { method, headers, body: payload });
+  } finally {
+    clearTimeout(slow);
+    markSlow(0);
+  }
   if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -42,8 +58,9 @@ export const api = {
   diagnose: (form) =>
     request("/api/diagnosis", { method: "POST", body: form, isForm: true }),
   diagnosisHistory: () => request("/api/diagnosis/history"),
-  // advisory
+  // advisory + morning brief
   advisory: () => request("/api/advisory"),
+  briefing: () => request("/api/briefing"),
   // news
   news: (location) =>
     request(`/api/news${location ? `?location=${encodeURIComponent(location)}` : ""}`),

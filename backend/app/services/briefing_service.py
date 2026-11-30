@@ -151,7 +151,7 @@ def _ai_brief(user: User, weather: dict | None, articles: list[dict], ctx: dict)
     )
     ai = llm_service.json_completion(
         [
-            {"role": "system", "content": "You return only valid JSON."},
+            {"role": "system", "content": "You return only valid JSON. Never use emojis."},
             {"role": "user", "content": prompt},
         ],
         temperature=0.4,

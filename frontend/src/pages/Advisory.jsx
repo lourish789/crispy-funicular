@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
+import { Bug, Clock, RefreshCw, Scissors, Settings2, Store, TrendingUp, Wheat, Wrench } from "lucide-react";
 import { api } from "../api.js";
+import { PageHero } from "../components/ui.jsx";
+import { Skeleton } from "./Dashboard.jsx";
 
-const sections = [
-  { key: "expand", icon: "🚀", title: "How to expand", color: "var(--green-600)" },
-  { key: "optimize", icon: "⚙️", title: "Optimize operations", color: "#2f80c2" },
-  { key: "improve", icon: "📈", title: "Things to improve", color: "var(--amber)" },
-  { key: "give_up", icon: "✂️", title: "Consider dropping", color: "#c2542f" },
+const SECTIONS = [
+  { key: "expand", icon: TrendingUp, title: "How to expand" },
+  { key: "optimize", icon: Settings2, title: "Optimise operations" },
+  { key: "improve", icon: Wrench, title: "Things to improve" },
+  { key: "give_up", icon: Scissors, title: "Consider dropping" },
 ];
 
 export default function Advisory() {
@@ -20,46 +23,67 @@ export default function Advisory() {
   }
   useEffect(load, []);
 
-  return (
-    <div>
-      <div className="page-head row spread">
-        <div>
-          <h1>🧭 Farm Advisory Engine</h1>
-          <p>Data-driven recommendations built from your profile and activity.</p>
-        </div>
-        <button className="btn outline" onClick={load} disabled={busy}>{busy ? "…" : "↻ Refresh"}</button>
-      </div>
+  const m = data?.metrics || {};
 
-      {error && <div className="error-box">{error}</div>}
-      {busy && !data && <div className="card">Generating your personalized advisory…</div>}
+  return (
+    <div className="fade-up">
+      <PageHero
+        image="/img/hero-advisory.jpg"
+        eyebrow="Farm advisory"
+        title="A growth plan built from your own farm."
+        actions={
+          <button className="btn glass" onClick={load} disabled={busy}>
+            <RefreshCw size={16} className={busy ? "spin" : ""} /> {busy ? "Generating" : "Refresh"}
+          </button>
+        }
+      >
+        Recommendations that combine your profile, diagnoses and marketplace activity.
+      </PageHero>
+
+      {error && <div className="alert danger mb-3">{error}</div>}
+
+      {busy && !data && <div className="card"><Skeleton lines={5} /></div>}
 
       {data && (
         <>
-          <div className="card" style={{ marginBottom: 20, background: "linear-gradient(120deg,var(--green-50),#fff)" }}>
-            <span className="pill">Executive summary</span>
-            <p style={{ fontSize: 16, marginBottom: 0 }}>{data.summary}</p>
+          <div className="card summary-card mb-3">
+            <span className="eyebrow">Summary</span>
+            <p className="mt-1" style={{ fontSize: 17, lineHeight: 1.6 }}>{data.summary}</p>
           </div>
 
-          <div className="stat-tiles">
-            <div className="stat"><div className="num">{data.metrics.crops_count}</div><div className="lbl">Crops</div></div>
-            <div className="stat"><div className="num">{data.metrics.disease_incidents}</div><div className="lbl">Disease incidents</div></div>
-            <div className="stat"><div className="num">{data.metrics.active_listings}</div><div className="lbl">Active listings</div></div>
-            <div className="stat"><div className="num">{data.metrics.experience_years}y</div><div className="lbl">Experience</div></div>
+          <div className="stat-tiles mb-3">
+            <Stat icon={Wheat} num={m.crops_count ?? 0} lbl="Crops" />
+            <Stat icon={Bug} num={m.disease_incidents ?? 0} lbl="Disease incidents" gold />
+            <Stat icon={Store} num={m.active_listings ?? 0} lbl="Active listings" />
+            <Stat icon={Clock} num={`${m.experience_years ?? 0}y`} lbl="Experience" gold />
           </div>
 
           <div className="grid cols-2">
-            {sections.map((s) => (
-              <div key={s.key} className="card">
-                <h3 style={{ color: s.color }}>{s.icon} {s.title}</h3>
-                <ul className="clean">
-                  {(data[s.key] || []).map((item, i) => <li key={i}>{item}</li>)}
-                  {(data[s.key] || []).length === 0 && <li className="muted">Nothing flagged here — well done!</li>}
-                </ul>
+            {SECTIONS.map(({ key, icon: Icon, title }) => (
+              <div key={key} className={"card advice-card " + key}>
+                <div className="row">
+                  <span className="a-icon"><Icon size={20} /></span>
+                  <h3>{title}</h3>
+                </div>
+                <ol className="advice-list">
+                  {(data[key] || []).map((item, i) => <li key={i}>{item}</li>)}
+                </ol>
+                {(data[key] || []).length === 0 && <p className="muted mt-2">Nothing flagged here.</p>}
               </div>
             ))}
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+function Stat({ icon: Icon, num, lbl, gold }) {
+  return (
+    <div className="stat">
+      <div className={"stat-icon" + (gold ? " gold" : "")}><Icon size={18} /></div>
+      <div className="num">{num}</div>
+      <div className="lbl">{lbl}</div>
     </div>
   );
 }

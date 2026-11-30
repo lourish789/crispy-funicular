@@ -123,7 +123,7 @@ def generate_advisory(db: Session, user: User) -> dict:
     )
     ai = llm_service.json_completion(
         [
-            {"role": "system", "content": "You return only valid JSON."},
+            {"role": "system", "content": "You return only valid JSON. Never use emojis."},
             {"role": "user", "content": prompt},
         ]
     )
