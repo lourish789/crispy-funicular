@@ -216,12 +216,17 @@ class ChatMessage(Base):
 
 
 class KnowledgeChunk(Base):
-    """Vector store for RAG. Embeddings produced by Gemini, stored as JSON floats."""
+    """Vector store for RAG.
+
+    ``embedding`` holds ``{"space": <model id>, "values": [floats]}``. Rows from
+    older versions hold a bare list; retrieval re-embeds any row whose space
+    differs from the query's, so vectors from different models are never compared.
+    """
 
     __tablename__ = "knowledge_chunks"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     source: Mapped[str] = mapped_column(String(120), default="agri-kb")
     content: Mapped[str] = mapped_column(Text)
-    embedding: Mapped[list] = mapped_column(JSON)  # list[float]
+    embedding: Mapped[dict | list] = mapped_column(JSON)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=_utcnow)

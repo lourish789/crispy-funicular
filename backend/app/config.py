@@ -37,7 +37,11 @@ class Settings(BaseSettings):
 
     # Gemini embeddings
     gemini_api_key: str = ""
-    gemini_embedding_model: str = "models/text-embedding-004"
+    # text-embedding-004 was retired from the Gemini API (shutdown listed for
+    # 2026-01-14). gemini-embedding-001 is supported until 2028; 768 dims keeps
+    # rows small (it supports 768/1536/3072).
+    gemini_embedding_model: str = "models/gemini-embedding-001"
+    gemini_embedding_dim: int = 768
 
     # News
     news_api_key: str = ""
