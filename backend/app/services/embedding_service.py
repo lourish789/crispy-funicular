@@ -14,25 +14,33 @@ log = logging.getLogger("agritech.embeddings")
 
 LOCAL_SPACE = "local-hash-256"
 
+# google-genai replaces google-generativeai, which reached end of life in 2025.
 try:
-    import google.generativeai as genai
+    from google import genai
+    from google.genai import types as genai_types
 except Exception:  # pragma: no cover
     genai = None  # type: ignore
+    genai_types = None  # type: ignore
 
-_configured = False
+_client = None
 
 
-def _ensure_configured() -> bool:
-    global _configured
+def _get_client():
+    """A google-genai client, or None when Gemini is off or the SDK is missing."""
+    global _client
     if not settings.gemini_enabled or genai is None:
-        return False
-    if not _configured:
+        return None
+    if _client is None:
         try:
-            genai.configure(api_key=settings.gemini_api_key)
-            _configured = True
-        except Exception:
-            return False
-    return _configured
+            _client = genai.Client(
+                api_key=settings.gemini_api_key,
+                # milliseconds: a slow call falls back instead of holding the request
+                http_options=genai_types.HttpOptions(timeout=20_000),
+            )
+        except Exception as exc:
+            log.warning("Could not create the Gemini client: %s", exc)
+            return None
+    return _client
 
 
 def gemini_space() -> str:
@@ -53,17 +61,18 @@ def embed(text: str, task_type: str = "retrieval_document") -> tuple[str, list[f
     text = (text or "").strip()
     if not text:
         return LOCAL_SPACE, [0.0] * 256
-    if _ensure_configured():
+    client = _get_client()
+    if client is not None:
         try:
-            result = genai.embed_content(
+            result = client.models.embed_content(
                 model=settings.gemini_embedding_model,
-                content=text,
-                task_type=task_type,
-                output_dimensionality=settings.gemini_embedding_dim,
+                contents=[text],
+                config=genai_types.EmbedContentConfig(
+                    task_type=task_type.upper(),
+                    output_dimensionality=settings.gemini_embedding_dim,
+                ),
             )
-            emb = result["embedding"]
-            if isinstance(emb, dict):  # some SDK versions nest it
-                emb = emb.get("values", [])
+            emb = result.embeddings[0].values if result.embeddings else None
             if emb:
                 return gemini_space(), list(emb)
             log.warning("Gemini returned an empty embedding; using local fallback")
