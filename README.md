@@ -19,7 +19,7 @@ expert** that knows your farm.
 | 3 | **📰 Real-Time Agri-News** | Fetches global + hyper-localized agricultural news for your location, with efficient **TTL caching**. |
 | 4 | **🛒 Agribusiness Marketplace** | B2B/B2C listings for produce, tools, fertilizers, seeds, livestock & machinery — search, filter, buy/sell. |
 | 5 | **💬 Community Hub** | Topic-based forum: posts, comments, likes, knowledge sharing. |
-| 6 | **🤖 Context-Aware Streaming Chatbot** | Groq `llama-3.1-8b-instant` with **end-to-end token streaming (SSE)**, RAG over a knowledge base embedded with **Google Gemini embeddings**, and full injection of the user's profile + conversation history. |
+| 6 | **🤖 Context-Aware Streaming Chatbot** | Groq (`GROQ_MODEL`, falling back across `GROQ_FALLBACK_MODELS` when a model is retired) with **end-to-end token streaming (SSE)**, RAG over a knowledge base embedded with **Google Gemini embeddings**, and full injection of the user's profile + conversation history. |
 
 ### AI architecture
 

@@ -5,9 +5,14 @@ Per project requirement: Gemini is used only for embeddings, never for generatio
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
 
 from app.config import settings
+
+log = logging.getLogger("agritech.embeddings")
+
+LOCAL_SPACE = "local-hash-256"
 
 try:
     import google.generativeai as genai
@@ -30,8 +35,16 @@ def _ensure_configured() -> bool:
     return _configured
 
 
-def embed_text(text: str, task_type: str = "retrieval_document") -> list[float]:
-    """Return an embedding vector for `text`.
+def gemini_space() -> str:
+    return f"{settings.gemini_embedding_model}@{settings.gemini_embedding_dim}"
+
+
+def embed(text: str, task_type: str = "retrieval_document") -> tuple[str, list[float]]:
+    """Return ``(space, vector)`` for `text`.
+
+    ``space`` names the model that produced the vector. Vectors from different
+    spaces must never be compared: a Gemini query against local-hash documents
+    (or two Gemini models of the same size) gives meaningless similarities.
 
     Falls back to a deterministic local hashing embedding when Gemini is
     unavailable, so semantic search still functions (with reduced quality)
@@ -39,22 +52,32 @@ def embed_text(text: str, task_type: str = "retrieval_document") -> list[float]:
     """
     text = (text or "").strip()
     if not text:
-        return [0.0] * 256
+        return LOCAL_SPACE, [0.0] * 256
     if _ensure_configured():
         try:
             result = genai.embed_content(
                 model=settings.gemini_embedding_model,
                 content=text,
                 task_type=task_type,
+                output_dimensionality=settings.gemini_embedding_dim,
             )
             emb = result["embedding"]
             if isinstance(emb, dict):  # some SDK versions nest it
                 emb = emb.get("values", [])
             if emb:
-                return list(emb)
-        except Exception:
-            pass
-    return _fallback_embedding(text)
+                return gemini_space(), list(emb)
+            log.warning("Gemini returned an empty embedding; using local fallback")
+        except Exception as exc:
+            log.warning(
+                "Gemini embedding (%s) failed, using local fallback: %s",
+                settings.gemini_embedding_model,
+                exc,
+            )
+    return LOCAL_SPACE, _fallback_embedding(text)
+
+
+def embed_text(text: str, task_type: str = "retrieval_document") -> list[float]:
+    return embed(text, task_type)[1]
 
 
 def embed_query(text: str) -> list[float]:

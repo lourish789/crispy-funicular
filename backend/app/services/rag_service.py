@@ -4,7 +4,7 @@ from __future__ import annotations
 from sqlalchemy.orm import Session
 
 from app.models import KnowledgeChunk
-from app.services.embedding_service import cosine_similarity, embed_query, embed_text
+from app.services.embedding_service import cosine_similarity, embed
 
 SEED_KNOWLEDGE = [
     "Crop rotation with legumes (beans, cowpea, groundnut) fixes atmospheric nitrogen "
@@ -34,6 +34,21 @@ SEED_KNOWLEDGE = [
 ]
 
 
+def _pack(space: str, values: list[float]) -> dict:
+    return {"space": space, "values": values}
+
+
+def _unpack(stored) -> tuple[str | None, list[float]]:
+    """Rows written before spaces were recorded hold a bare list (space unknown)."""
+    if isinstance(stored, dict):
+        return stored.get("space"), stored.get("values") or []
+    return None, stored or []
+
+
+def _embed_doc(content: str) -> dict:
+    return _pack(*embed(content, task_type="retrieval_document"))
+
+
 def seed_knowledge_base(db: Session) -> int:
     """Populate the vector store once. Returns number of chunks created."""
     existing = db.query(KnowledgeChunk).count()
@@ -41,7 +56,7 @@ def seed_knowledge_base(db: Session) -> int:
         return 0
     created = 0
     for text in SEED_KNOWLEDGE:
-        chunk = KnowledgeChunk(source="agri-kb", content=text, embedding=embed_text(text))
+        chunk = KnowledgeChunk(source="agri-kb", content=text, embedding=_embed_doc(text))
         db.add(chunk)
         created += 1
     db.commit()
@@ -49,7 +64,7 @@ def seed_knowledge_base(db: Session) -> int:
 
 
 def add_document(db: Session, content: str, source: str = "user") -> KnowledgeChunk:
-    chunk = KnowledgeChunk(source=source, content=content, embedding=embed_text(content))
+    chunk = KnowledgeChunk(source=source, content=content, embedding=_embed_doc(content))
     db.add(chunk)
     db.commit()
     db.refresh(chunk)
@@ -58,10 +73,21 @@ def add_document(db: Session, content: str, source: str = "user") -> KnowledgeCh
 
 def retrieve(db: Session, query: str, top_k: int = 4) -> list[str]:
     """Return the most semantically relevant knowledge snippets for `query`."""
-    q_emb = embed_query(query)
+    space, q_emb = embed(query, task_type="retrieval_query")
     chunks = db.query(KnowledgeChunk).all()
-    scored = [
-        (cosine_similarity(q_emb, c.embedding or []), c.content) for c in chunks
-    ]
+    scored = []
+    changed = False
+    for c in chunks:
+        c_space, c_emb = _unpack(c.embedding)
+        if c_space != space:
+            # Embedded by another model (or before spaces were recorded):
+            # re-embed so query and document share one vector space.
+            packed = _embed_doc(c.content)
+            if packed["space"] != space:
+                continue  # Gemini flapped mid-request; skip rather than compare
+            c.embedding, c_emb, changed = packed, packed["values"], True
+        scored.append((cosine_similarity(q_emb, c_emb), c.content))
+    if changed:
+        db.commit()
     scored.sort(key=lambda x: x[0], reverse=True)
     return [content for score, content in scored[:top_k] if score > 0.01]
